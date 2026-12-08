@@ -62,19 +62,24 @@ client.on(Events.ClientReady, (readyClient) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
-    if (interaction.isButton() && interaction.customId.startsWith("oc:reroll:")) {
-      const [, , ownerId, stage] = interaction.customId.split(":");
+    if (
+      interaction.isButton() &&
+      (interaction.customId.startsWith("oc:reroll:") ||
+        interaction.customId.startsWith("oc:next:"))
+    ) {
+      const [, action, ownerId, stage] = interaction.customId.split(":");
       if (interaction.user.id !== ownerId) {
         await interaction.reply({
-          content: "Only the player who started this character can reroll it.",
+          content: "Only the player who started this character can use its spin buttons.",
           ephemeral: true,
         });
         return;
       }
 
       const command = client.commands.get("oc");
-      if (!command?.reroll) throw new Error("OC reroll handler is not available.");
-      await command.reroll(interaction, stage, true);
+      const handler = action === "reroll" ? command?.reroll : command?.spin;
+      if (!handler) throw new Error(`OC ${action} handler is not available.`);
+      await handler(interaction, stage, true);
       return;
     }
 
