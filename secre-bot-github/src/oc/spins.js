@@ -65,7 +65,7 @@ const tables = {
 export const familyOutcomes = [
   {
     name: "Solarious Family",
-    benefit: "80% increased selection weight for Light Grimoire",
+    benefit: "80% chance to receive Light Grimoire when available in your Kingdom",
   },
   {
     name: "Vespera Family",
@@ -171,38 +171,49 @@ export function rollRarity(category) {
   return { rarity: "Mythic", rarityScore: 40 };
 }
 
-function rollAvailableGrimoireRarity(availableRarities) {
-  const weights = rarityDistribution.grimoire.map((weight, index) =>
-    availableRarities.has(rarities[index]) ? weight : 0,
-  );
-  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-  if (totalWeight === 0) {
-    throw new Error("No grimoires are available for this kingdom.");
-  }
-
-  const roll = Math.random() * totalWeight;
-  let cumulative = 0;
-  for (let index = 0; index < weights.length; index += 1) {
-    cumulative += weights[index];
-    if (roll < cumulative) {
-      return {
-        rarity: rarities[index],
-        rarityScore: 100 - index * 12,
-      };
-    }
-  }
-
-  throw new Error("Unable to roll an available grimoire rarity.");
-}
-
 export function getGrimoireOptions(kingdom) {
   return grimoirePool.filter((grimoire) => grimoire.kingdoms.includes(kingdom));
 }
 
-export function getGrimoireSelectionWeight(grimoire, family) {
-  return grimoire.name === "Light Grimoire" && family === "Solarious Family"
-    ? 1.8
-    : 1;
+export function getGrimoireSelectionChances(kingdom, family) {
+  const compatible = getGrimoireOptions(kingdom);
+  if (!compatible.length) {
+    throw new Error(`No grimoires are configured for ${kingdom}.`);
+  }
+
+  const availableRarities = new Set(compatible.map((grimoire) => grimoire.rarity));
+  const totalRarityWeight = rarityDistribution.grimoire.reduce(
+    (sum, weight, index) => sum + (availableRarities.has(rarities[index]) ? weight : 0),
+    0,
+  );
+  const baseChances = compatible.map((grimoire) => {
+    const rarityIndex = rarities.indexOf(grimoire.rarity);
+    const rarityWeight = rarityDistribution.grimoire[rarityIndex];
+    const sameRarityCount = compatible.filter((option) => option.rarity === grimoire.rarity).length;
+    return rarityWeight / totalRarityWeight / sameRarityCount;
+  });
+
+  const lightIndex = compatible.findIndex((grimoire) =>
+    grimoire.name === "Light Grimoire",
+  );
+  if (lightIndex >= 0 && family === "Solarious Family") {
+    const baseLightChance = baseChances[lightIndex];
+    const otherChance = 1 - baseLightChance;
+    if (otherChance <= 0) {
+      throw new Error("Solarious Family requires another compatible grimoire to apply its bonus.");
+    }
+
+    const otherScale = 0.2 / otherChance;
+    for (let index = 0; index < baseChances.length; index += 1) {
+      if (index !== lightIndex) baseChances[index] *= otherScale;
+    }
+    baseChances[lightIndex] = 0.8;
+  }
+
+  return compatible.map((grimoire, index) => ({
+    ...grimoire,
+    chance: baseChances[index],
+  }));
 }
 
 export function getSpinOptionSummary() {
@@ -242,37 +253,35 @@ export function createStage(category, data = {}) {
     };
   }
 
+  if (category === "grimoire") {
+    if (!data.kingdom) {
+      throw new Error("Kingdom Spin must be completed before Grimoire Spin.");
+    }
+
+    const options = getGrimoireSelectionChances(data.kingdom, data.family);
+    let selection = Math.random();
+    let cumulativeChance = 0;
+    const selected = options.find((option) => {
+      cumulativeChance += option.chance;
+      return selection < cumulativeChance;
+    }) || options[options.length - 1];
+    const rarityIndex = rarities.indexOf(selected.rarity);
+
+    return {
+      ...data,
+      grimoire: selected.name,
+      grimoireRarity: selected.rarity,
+      grimoireRarityScore: 100 - rarityIndex * 12,
+      value: selected.name,
+      stage: category,
+    };
+  }
+
   let { rarity, rarityScore } = rollRarity(category);
   let value = pick(tables[category]);
 
   if (rarityOutcomes[category]) {
     value = rarityOutcomes[category][rarity];
-  }
-
-  if (category === "grimoire") {
-    if (!data.kingdom) {
-      throw new Error("Kingdom Spin must be completed before Grimoire Spin.");
-    }
-    const compatible = getGrimoireOptions(data.kingdom);
-    if (!compatible.length) {
-      throw new Error(`No grimoires are configured for ${data.kingdom}.`);
-    }
-
-    ({ rarity, rarityScore } = rollAvailableGrimoireRarity(
-      new Set(compatible.map((grimoire) => grimoire.rarity)),
-    ));
-    const eligible = compatible.filter((grimoire) => grimoire.rarity === rarity);
-    const weightedEligible = eligible.map((grimoire) => ({
-      grimoire,
-      weight: getGrimoireSelectionWeight(grimoire, data.family),
-    }));
-    const totalWeight = weightedEligible.reduce((sum, item) => sum + item.weight, 0);
-    let selection = Math.random() * totalWeight;
-    const selected = weightedEligible.find((item) => {
-      selection -= item.weight;
-      return selection < 0;
-    });
-    value = selected.grimoire.name;
   }
 
   const result = {
