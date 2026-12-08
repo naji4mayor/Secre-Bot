@@ -33,6 +33,7 @@ const stageLabels = {
 
 const maxRerolls = 3;
 const maxRollsPerStage = maxRerolls + 1;
+const maxDailyCharacterCreations = 1;
 const rollCountsKey = "_rollCounts";
 
 function spinProgress(completed, total) {
@@ -419,11 +420,11 @@ export async function execute(interaction) {
       [guildId, userId],
     );
     const row = result.rows[0];
-    const remaining = row ? Math.max(0, 3 - row.spins_today) : 3;
+    const remaining = row ? Math.max(0, maxDailyCharacterCreations - row.spins_today) : maxDailyCharacterCreations;
     const embed = new EmbedBuilder()
       .setColor(theme.green)
       .setTitle("🍀 Character Spin Status")
-      .setDescription(`You have **${remaining} of 3** character creations remaining today.`)
+      .setDescription(`You have **${remaining} of ${maxDailyCharacterCreations}** character creation remaining today.`)
       .setFooter({ text: "Your character grows through training, experience, and roleplay." });
     return interaction.reply({
       embeds: [embed],
@@ -475,8 +476,8 @@ export async function execute(interaction) {
        RETURNING spins_today`,
       [guildId, userId],
     );
-    if (usage.rows[0].spins_today >= 3) {
-      return interaction.reply({ content: "You've used all 3 OC spins today. Try again tomorrow." });
+    if (usage.rows[0].spins_today >= maxDailyCharacterCreations) {
+      return interaction.reply({ content: "You've used today's OC spin. Try again tomorrow." });
     }
 
     await pool.query(
