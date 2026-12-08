@@ -141,9 +141,9 @@ export const grimoirePool = [
 export function getStages(data = {}) {
   return [
     "race",
-    "class",
+    ...(data.race === "Elf" ? [] : ["class"]),
     ...(familyIsUnlocked(data.class) ? ["family"] : []),
-    "kingdom",
+    ...(data.family ? [] : ["kingdom"]),
     "grimoire",
     "combat",
   ];
@@ -248,6 +248,7 @@ export function createStage(category, data = {}) {
       ...data,
       family: outcome.name,
       familyBenefit: outcome.benefit,
+      kingdom: "Clover Kingdom",
       value: outcome.name,
       stage: category,
     };
@@ -294,6 +295,7 @@ export function createStage(category, data = {}) {
   return {
     ...data,
     [category]: result.value,
+    ...(category === "race" && result.value === "Elf" ? { class: "Commoner" } : {}),
     [`${category}Rarity`]: rarity,
     [`${category}RarityScore`]: rarityScore,
     value: result.value,
