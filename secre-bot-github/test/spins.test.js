@@ -8,7 +8,7 @@ import {
   familyOutcomes,
   getStages,
   getGrimoireOptions,
-  getGrimoireSelectionWeight,
+  getGrimoireSelectionChances,
   getSpinOptionSummary,
   rollRarity,
 } from "../src/oc/spins.js";
@@ -178,10 +178,43 @@ test("Family Spin has three equally likely Royal-only outcomes", () => {
   ));
 });
 
-test("Solarious Family increases Light Grimoire selection weight by 80%", () => {
-  const lightGrimoire = grimoirePool.find((grimoire) => grimoire.name === "Light Grimoire");
-  assert.equal(getGrimoireSelectionWeight(lightGrimoire, "Solarious Family"), 1.8);
-  assert.equal(getGrimoireSelectionWeight(lightGrimoire, "Vespera Family"), 1);
+test("Solarious Family gives Light Grimoire an 80% chance when available", () => {
+  const normalChances = getGrimoireSelectionChances("Clover Kingdom");
+  const solariousChances = getGrimoireSelectionChances("Clover Kingdom", "Solarious Family");
+  const lightChance = (chances) =>
+    chances.find((grimoire) => grimoire.name === "Light Grimoire").chance;
+  const normalLightChance = lightChance(normalChances);
+  const boostedLightChance = lightChance(solariousChances);
+
+  assert.ok(normalLightChance > 0);
+  assert.equal(boostedLightChance, 0.8);
+  assert.ok(Math.abs(normalChances.reduce((sum, option) => sum + option.chance, 0) - 1) < 1e-12);
+  assert.ok(Math.abs(solariousChances.reduce((sum, option) => sum + option.chance, 0) - 1) < 1e-12);
+
+  const normalLightStart = normalChances
+    .slice(0, normalChances.findIndex((option) => option.name === "Light Grimoire"))
+    .reduce((sum, option) => sum + option.chance, 0);
+  const boostedLightStart = solariousChances
+    .slice(0, solariousChances.findIndex((option) => option.name === "Light Grimoire"))
+    .reduce((sum, option) => sum + option.chance, 0);
+  const selection = (normalLightStart + boostedLightStart) / 2;
+  const originalRandom = Math.random;
+  Math.random = () => selection;
+  try {
+    assert.notEqual(
+      createStage("grimoire", { kingdom: "Clover Kingdom" }).grimoire,
+      "Light Grimoire",
+    );
+    assert.equal(
+      createStage("grimoire", {
+        kingdom: "Clover Kingdom",
+        family: "Solarious Family",
+      }).grimoire,
+      "Light Grimoire",
+    );
+  } finally {
+    Math.random = originalRandom;
+  }
 });
 
 test("Grimoire spins only return options available in the selected kingdom", () => {
