@@ -40,7 +40,36 @@ const responses = [
   "I will be nearby. Try not to look so surprised.",
 ];
 
-export function getSecreAutoResponse(botWasMentioned) {
+const specialTriggers = [
+  {
+    pattern: /\broxy\b/i,
+    response: "Yes.. I know i'll never be as good as roxy she was truly the great",
+  },
+  {
+    pattern: /\blumi[eè]re\b/i,
+    response: "Lumiere always believed people could build something better. I still remember that.",
+  },
+  {
+    pattern: /\bnero\b/i,
+    response: "Nero? That name has been with me for a very long time.",
+  },
+  {
+    pattern: /\bmagic stones?\b/i,
+    response: "Those stones are more important than they look. Handle them carefully.",
+  },
+  {
+    pattern: /\bforbidden magic\b/i,
+    response: "Forbidden magic always asks for more than it promises.",
+  },
+  {
+    pattern: /\blicht\b/i,
+    response: "That name carries a long story. Maybe listen before judging it.",
+  },
+];
+
+export function getSecreAutoResponse(botWasMentioned, content) {
+  const specialTrigger = specialTriggers.find(({ pattern }) => pattern.test(content));
+  if (specialTrigger) return specialTrigger.response;
   if (!botWasMentioned) return null;
   return responses[Math.floor(Math.random() * responses.length)];
 }
