@@ -67,7 +67,14 @@ const specialTriggers = [
   },
 ];
 
+const meanMessagePattern =
+  /\byou(?:'re| are)\s+(?:(?:being\s+)?mean|(?:an?\s+|such an?\s+)?(?:idiot|stupid|dumb|useless|pathetic))\b|\byou suck\b|\bshut up\b|\bnobody asked you\b/i;
+
 export function getSecreAutoResponse(botWasMentioned, content) {
+  if (meanMessagePattern.test(content)) {
+    return "If you have a point, make it without the insult. I might even listen.";
+  }
+
   const specialTrigger = specialTriggers.find(({ pattern }) => pattern.test(content));
   if (specialTrigger) return specialTrigger.response;
   if (!botWasMentioned) return null;
