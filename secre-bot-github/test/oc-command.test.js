@@ -6,8 +6,10 @@ import {
   execute,
   finishCharacter,
   reroll,
+  resetCharacterLimit,
   resetSpin,
   spin,
+  startCharacter,
 } from "../src/commands/oc.js";
 import { pool } from "../src/db/client.js";
 
@@ -360,4 +362,80 @@ test("only administrators can delete one saved OC and duplicate names require an
   const byId = createDeleteInteraction(true, "44");
   await deleteCharacter(byId);
   assert.deepEqual(deletedIds, ["42", "44"]);
+});
+
+test("only administrators can bypass the daily limit, and bypass starts another OC", async (t) => {
+  const originalQuery = pool.query;
+  const queries = [];
+  pool.query = async (query) => {
+    queries.push(query);
+    if (query.includes("RETURNING spins_today")) return { rows: [{ spins_today: 1 }] };
+    if (query.startsWith("UPDATE users") || query.startsWith("INSERT INTO oc_drafts")) {
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected database query: ${query}`);
+  };
+  t.after(() => {
+    pool.query = originalQuery;
+  });
+
+  const createBypassInteraction = (isAdmin) => ({
+    guildId: "guild",
+    user: { id: "admin-user" },
+    memberPermissions: {
+      has: (permission) => isAdmin && permission === PermissionFlagsBits.Administrator,
+    },
+    replies: [],
+    async reply(payload) {
+      this.replies.push(payload);
+      return payload;
+    },
+  });
+
+  const unauthorized = createBypassInteraction(false);
+  await startCharacter(unauthorized, true);
+  assert.match(unauthorized.replies[0].content, /Only server administrators/);
+  assert.equal(queries.length, 0);
+
+  const administrator = createBypassInteraction(true);
+  await startCharacter(administrator, true);
+  assert.equal(administrator.replies[0].embeds.length, 1);
+  assert.equal(queries.length, 3);
+});
+
+test("only administrators can reset a member's daily character limit", async (t) => {
+  const originalQuery = pool.query;
+  let queryValues;
+  pool.query = async (_query, values) => {
+    queryValues = values;
+    return { rows: [] };
+  };
+  t.after(() => {
+    pool.query = originalQuery;
+  });
+
+  const target = { id: "target-user", username: "Target", toString: () => "<@target-user>" };
+  const createResetInteraction = (isAdmin) => ({
+    guildId: "guild",
+    user: { id: "admin-user" },
+    memberPermissions: {
+      has: (permission) => isAdmin && permission === PermissionFlagsBits.Administrator,
+    },
+    options: { getUser: () => target },
+    replies: [],
+    async reply(payload) {
+      this.replies.push(payload);
+      return payload;
+    },
+  });
+
+  const unauthorized = createResetInteraction(false);
+  await resetCharacterLimit(unauthorized);
+  assert.match(unauthorized.replies[0].content, /Only server administrators/);
+  assert.equal(queryValues, undefined);
+
+  const administrator = createResetInteraction(true);
+  await resetCharacterLimit(administrator);
+  assert.deepEqual(queryValues, ["guild", "target-user"]);
+  assert.match(administrator.replies[0].content, /Reset <@target-user>'s daily OC creation limit/);
 });
