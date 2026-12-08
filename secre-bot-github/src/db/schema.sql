@@ -46,3 +46,25 @@ CREATE TABLE IF NOT EXISTS oc_drafts (
 
 CREATE INDEX IF NOT EXISTS oc_characters_owner_idx
   ON oc_characters (guild_id, user_id);
+
+CREATE TABLE IF NOT EXISTS giveaways (
+  message_id TEXT PRIMARY KEY,
+  guild_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  prize TEXT NOT NULL,
+  winner_count INTEGER NOT NULL CHECK (winner_count > 0),
+  ends_at TIMESTAMPTZ NOT NULL,
+  ended_at TIMESTAMPTZ,
+  host_id TEXT NOT NULL,
+  winner_ids TEXT[] NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS giveaways_active_end_idx
+  ON giveaways (ends_at) WHERE ended_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS giveaway_entries (
+  message_id TEXT NOT NULL REFERENCES giveaways (message_id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  entered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (message_id, user_id)
+);
