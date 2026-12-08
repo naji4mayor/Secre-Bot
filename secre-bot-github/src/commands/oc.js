@@ -383,6 +383,84 @@ export async function deleteCharacter(interaction) {
   });
 }
 
+export async function startCharacter(interaction, bypassDailyLimit = false) {
+  if (
+    bypassDailyLimit &&
+    !interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
+  ) {
+    return interaction.reply({
+      content: "Only server administrators can bypass the daily OC creation limit.",
+    });
+  }
+
+  const { guildId } = interaction;
+  const userId = interaction.user.id;
+  const usage = await pool.query(
+    `INSERT INTO users (guild_id, user_id)
+     VALUES ($1, $2)
+     ON CONFLICT (guild_id, user_id)
+     DO UPDATE SET
+       spins_today = CASE
+         WHEN users.spins_reset_at::date < CURRENT_DATE THEN 0
+         ELSE users.spins_today
+       END,
+       spins_reset_at = CASE
+         WHEN users.spins_reset_at::date < CURRENT_DATE THEN NOW()
+         ELSE users.spins_reset_at
+       END
+     RETURNING spins_today`,
+    [guildId, userId],
+  );
+  if (!bypassDailyLimit && usage.rows[0].spins_today >= maxDailyCharacterCreations) {
+    return interaction.reply({ content: "You've used today's OC spin. Try again tomorrow." });
+  }
+
+  await pool.query(
+    "UPDATE users SET spins_today = spins_today + 1 WHERE guild_id = $1 AND user_id = $2",
+    [guildId, userId],
+  );
+  await pool.query(
+    `INSERT INTO oc_drafts (guild_id, user_id, stage, stage_index, draft_data)
+     VALUES ($1, $2, 'race', 0, '{}'::jsonb)
+     ON CONFLICT (guild_id, user_id)
+     DO UPDATE SET stage = 'race', stage_index = 0,
+                   draft_data = '{}'::jsonb, updated_at = NOW()`,
+    [guildId, userId],
+  );
+  const startEmbed = new EmbedBuilder()
+    .setColor(theme.green)
+    .setTitle("🍀 The Grimoire Registry Awaits")
+    .setDescription("Your character's journey begins. Spin each stage in order; a Royal class also unlocks a Family Spin.")
+    .addFields({
+      name: "Spin sequence",
+      value: "Race → Class → Family* → Kingdom → Grimoire → Combat Rank\n*Family is exclusive to Royal class.",
+    })
+    .setFooter({ text: "Use /oc spin to reveal Race, then Next Category to continue. Each category gets 3 rerolls." });
+  return interaction.reply({
+    embeds: [startEmbed],
+  });
+}
+
+export async function resetCharacterLimit(interaction) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+    return interaction.reply({
+      content: "Only server administrators can reset a member's daily OC creation limit.",
+    });
+  }
+
+  const target = interaction.options.getUser("user");
+  await pool.query(
+    `INSERT INTO users (guild_id, user_id, spins_today, spins_reset_at)
+     VALUES ($1, $2, 0, NOW())
+     ON CONFLICT (guild_id, user_id)
+     DO UPDATE SET spins_today = 0, spins_reset_at = NOW()`,
+    [interaction.guildId, target.id],
+  );
+  return interaction.reply({
+    content: `Reset ${target}'s daily OC creation limit. They can start one character now.`,
+  });
+}
+
 export const data = new SlashCommandBuilder()
   .setName("oc")
   .setDescription("Create and manage original characters")
@@ -460,50 +538,7 @@ export async function execute(interaction) {
   }
 
   if (subcommand === "start") {
-    const usage = await pool.query(
-      `INSERT INTO users (guild_id, user_id)
-       VALUES ($1, $2)
-       ON CONFLICT (guild_id, user_id)
-       DO UPDATE SET
-         spins_today = CASE
-           WHEN users.spins_reset_at::date < CURRENT_DATE THEN 0
-           ELSE users.spins_today
-         END,
-         spins_reset_at = CASE
-           WHEN users.spins_reset_at::date < CURRENT_DATE THEN NOW()
-           ELSE users.spins_reset_at
-         END
-       RETURNING spins_today`,
-      [guildId, userId],
-    );
-    if (usage.rows[0].spins_today >= maxDailyCharacterCreations) {
-      return interaction.reply({ content: "You've used today's OC spin. Try again tomorrow." });
-    }
-
-    await pool.query(
-      "UPDATE users SET spins_today = spins_today + 1 WHERE guild_id = $1 AND user_id = $2",
-      [guildId, userId],
-    );
-    await pool.query(
-      `INSERT INTO oc_drafts (guild_id, user_id, stage, stage_index, draft_data)
-       VALUES ($1, $2, 'race', 0, '{}'::jsonb)
-       ON CONFLICT (guild_id, user_id)
-       DO UPDATE SET stage = 'race', stage_index = 0,
-                     draft_data = '{}'::jsonb, updated_at = NOW()`,
-      [guildId, userId],
-    );
-    const startEmbed = new EmbedBuilder()
-      .setColor(theme.green)
-      .setTitle("🍀 The Grimoire Registry Awaits")
-      .setDescription("Your character's journey begins. Spin each stage in order; a Royal class also unlocks a Family Spin.")
-      .addFields({
-        name: "Spin sequence",
-        value: "Race → Class → Family* → Kingdom → Grimoire → Combat Rank\n*Family is exclusive to Royal class.",
-      })
-      .setFooter({ text: "Use /oc spin to reveal Race, then Next Category to continue. Each category gets 3 rerolls." });
-    return interaction.reply({
-      embeds: [startEmbed],
-    });
+    return startCharacter(interaction);
   }
 
   if (subcommand === "reroll") {
