@@ -15,6 +15,7 @@ import { pool } from "./db/client.js";
 import { migrate } from "./db/migrate.js";
 import { awardMessageXp } from "./utils/leveling.js";
 import { getSecreAutoResponse } from "./utils/secre-autoresponder.js";
+import { enterGiveaway, processExpiredGiveaways } from "./utils/giveaways.js";
 
 if (!config.token || !config.clientId) {
   throw new Error("DISCORD_TOKEN and DISCORD_CLIENT_ID are required.");
@@ -55,6 +56,15 @@ async function logToGuild(guild, title, description) {
 
 client.on(Events.ClientReady, (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}`);
+  processExpiredGiveaways(readyClient).catch((error) => {
+    console.error("Could not process expired giveaways:", error);
+  });
+  const giveawayTimer = setInterval(() => {
+    processExpiredGiveaways(readyClient).catch((error) => {
+      console.error("Could not process expired giveaways:", error);
+    });
+  }, 30_000);
+  giveawayTimer.unref();
   readyClient.user.setPresence({
     activities: [{ name: "sealing away demons", type: ActivityType.Playing }],
     status: "idle",
@@ -63,6 +73,12 @@ client.on(Events.ClientReady, (readyClient) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
+    if (interaction.isButton() && interaction.customId.startsWith("giveaway:enter:")) {
+      const messageId = interaction.customId.slice("giveaway:enter:".length);
+      await enterGiveaway(interaction, messageId);
+      return;
+    }
+
     if (
       interaction.isButton() &&
       (interaction.customId.startsWith("oc:reroll:") ||
