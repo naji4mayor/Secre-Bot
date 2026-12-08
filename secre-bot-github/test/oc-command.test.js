@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PermissionFlagsBits } from "discord.js";
-import { execute, reroll, spin } from "../src/commands/oc.js";
+import {
+  deleteCharacter,
+  execute,
+  finishCharacter,
+  reroll,
+  resetSpin,
+  spin,
+} from "../src/commands/oc.js";
 import { pool } from "../src/db/client.js";
 
 function createInteraction(subcommand) {
@@ -88,6 +95,39 @@ test("OC spins are public and each category allows three rerolls", async (t) => 
   assert.match(exhausted.replies[0].content, /used all 3 rerolls/);
 });
 
+test("OC creation is limited to one character per day", async (t) => {
+  const originalQuery = pool.query;
+  let updateCount = 0;
+  pool.query = async (query) => {
+    if (query.includes("RETURNING spins_today")) {
+      return { rows: [{ spins_today: 1 }] };
+    }
+    if (query.startsWith("UPDATE users")) {
+      updateCount += 1;
+      return { rows: [] };
+    }
+    if (query.startsWith("INSERT INTO oc_drafts")) {
+      throw new Error("Draft should not be created after the daily limit");
+    }
+    throw new Error(`Unexpected database query: ${query}`);
+  };
+  t.after(() => {
+    pool.query = originalQuery;
+  });
+
+  const profile = createInteraction("profile");
+  await execute(profile);
+  assert.match(
+    profile.replies[0].embeds[0].toJSON().description,
+    /0 of 1.*character creation/,
+  );
+
+  const start = createInteraction("start");
+  await execute(start);
+  assert.match(start.replies[0].content, /used today's OC spin/);
+  assert.equal(updateCount, 0);
+});
+
 test("the final category can be rerolled before publicly finishing the character", async (t) => {
   const originalQuery = pool.query;
   let draft = {
@@ -111,7 +151,7 @@ test("the final category can be rerolled before publicly finishing the character
   };
   let insertedCharacter;
   pool.query = async (query, values) => {
-    if (query.startsWith("SELECT stage, stage_index, draft_data FROM oc_drafts")) {
+    if (query.startsWith("SELECT") && query.includes("FROM oc_drafts")) {
       return { rows: [{ ...draft }] };
     }
     if (query.startsWith("UPDATE oc_drafts")) {
@@ -142,7 +182,7 @@ test("the final category can be rerolled before publicly finishing the character
   assert.equal(draft.stage_index, 5);
   assert.match(
     finalSpin.replies[0].embeds[0].toJSON().fields.find((field) => field.name === "Next step").value,
-    /\/oc finish/,
+    /\/oc-finish/,
   );
 
   const finalReroll = createInteraction("reroll");
@@ -151,7 +191,7 @@ test("the final category can be rerolled before publicly finishing the character
   assert.equal(draft.draft_data._rollCounts.combat, 2);
 
   const finish = createInteraction("finish");
-  await execute(finish);
+  await finishCharacter(finish);
   assert.equal(finish.replies[0].ephemeral, undefined);
   assert.equal(insertedCharacter._rollCounts, undefined);
   assert.equal(draft, null);
@@ -237,13 +277,13 @@ test("only administrators can reset another user's active OC spin", async (t) =>
   });
 
   const unauthorized = createResetInteraction(false);
-  await execute(unauthorized);
+  await resetSpin(unauthorized);
   assert.equal(unauthorized.replies[0].ephemeral, undefined);
   assert.match(unauthorized.replies[0].content, /Only server administrators/);
   assert.equal(queryValues, undefined);
 
   const administrator = createResetInteraction(true);
-  await execute(administrator);
+  await resetSpin(administrator);
   assert.deepEqual(queryValues, ["guild", "target-user"]);
   assert.equal(administrator.replies[0].ephemeral, undefined);
   assert.match(administrator.replies[0].content, /active OC spin to Race/);
@@ -251,6 +291,73 @@ test("only administrators can reset another user's active OC spin", async (t) =>
 
   activeDraft = false;
   const noDraft = createResetInteraction(true);
-  await execute(noDraft);
+  await resetSpin(noDraft);
   assert.match(noDraft.replies[0].content, /does not have an active OC spin/);
+});
+
+test("only administrators can delete one saved OC and duplicate names require an ID", async (t) => {
+  const originalQuery = pool.query;
+  let matches = [{ id: "42", name: "Asta Silva" }];
+  const deletedIds = [];
+  const queries = [];
+  pool.query = async (query, values) => {
+    queries.push(query);
+    if (query.startsWith("SELECT id, name FROM oc_characters")) {
+      return {
+        rows: matches.filter((row) =>
+          row.name === values[2] || row.id === values[2],
+        ).slice(0, 2),
+      };
+    }
+    if (query.startsWith("DELETE FROM oc_characters")) {
+      deletedIds.push(values[2]);
+      return { rows: [{ id: values[2] }] };
+    }
+    throw new Error(`Unexpected database query: ${query}`);
+  };
+  t.after(() => {
+    pool.query = originalQuery;
+  });
+
+  const target = { id: "target-user", username: "Target", toString: () => "<@target-user>" };
+  const createDeleteInteraction = (isAdmin, character) => ({
+    guildId: "guild",
+    user: { id: "admin-user" },
+    memberPermissions: {
+      has: (permission) => isAdmin && permission === PermissionFlagsBits.Administrator,
+    },
+    options: {
+      getSubcommand: () => "delete",
+      getUser: () => target,
+      getString: () => character,
+    },
+    replies: [],
+    async reply(payload) {
+      this.replies.push(payload);
+      return payload;
+    },
+  });
+
+  const unauthorized = createDeleteInteraction(false, "Asta Silva");
+  await deleteCharacter(unauthorized);
+  assert.match(unauthorized.replies[0].content, /Only server administrators/);
+  assert.equal(queries.length, 0);
+
+  const administrator = createDeleteInteraction(true, "Asta Silva");
+  await deleteCharacter(administrator);
+  assert.deepEqual(deletedIds, ["42"]);
+  assert.match(administrator.replies[0].content, /Deleted \*\*Asta Silva\*\*/);
+
+  matches = [
+    { id: "43", name: "Asta Silva" },
+    { id: "44", name: "Asta Silva" },
+  ];
+  const duplicate = createDeleteInteraction(true, "Asta Silva");
+  await deleteCharacter(duplicate);
+  assert.match(duplicate.replies[0].content, /using one of these IDs: 43, 44/);
+  assert.deepEqual(deletedIds, ["42"]);
+
+  const byId = createDeleteInteraction(true, "44");
+  await deleteCharacter(byId);
+  assert.deepEqual(deletedIds, ["42", "44"]);
 });
