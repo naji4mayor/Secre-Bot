@@ -14,6 +14,7 @@ import { config } from "./config.js";
 import { pool } from "./db/client.js";
 import { migrate } from "./db/migrate.js";
 import { awardMessageXp } from "./utils/leveling.js";
+import { getSecreAutoResponse } from "./utils/secre-autoresponder.js";
 
 if (!config.token || !config.clientId) {
   throw new Error("DISCORD_TOKEN and DISCORD_CLIENT_ID are required.");
@@ -123,6 +124,9 @@ client.on(Events.MessageCreate, async (message) => {
   if (result.leveledUp) {
     await message.reply(`Congratulations ${message.author}! You reached **Level ${result.level}**.`);
   }
+
+  const secreResponse = getSecreAutoResponse(message.mentions.users.has(client.user.id));
+  if (secreResponse) await message.reply(secreResponse);
 });
 
 const app = express();
