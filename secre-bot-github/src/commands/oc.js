@@ -3,6 +3,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
 import { pool } from "../db/client.js";
@@ -64,16 +65,25 @@ function spinResultEmbed(stage, result, completed, total, rerollsRemaining, next
     .setFooter({ text: "The roll sets your starting point—not your final strength." });
 }
 
-function spinResultComponents(userId, stage, rerollsRemaining) {
-  if (rerollsRemaining <= 0) return [];
-  return [
-    new ActionRowBuilder().addComponents(
+function spinResultComponents(userId, stage, rerollsRemaining, hasNextStage) {
+  const buttons = [];
+  if (rerollsRemaining > 0) {
+    buttons.push(
       new ButtonBuilder()
         .setCustomId(`oc:reroll:${userId}:${stage}`)
         .setLabel(`Reroll (${rerollsRemaining})`)
         .setStyle(ButtonStyle.Secondary),
-    ),
-  ];
+    );
+  }
+  if (hasNextStage) {
+    buttons.push(
+      new ButtonBuilder()
+        .setCustomId(`oc:next:${userId}:${stage}`)
+        .setLabel("Next Category")
+        .setStyle(ButtonStyle.Primary),
+    );
+  }
+  return buttons.length ? [new ActionRowBuilder().addComponents(buttons)] : [];
 }
 
 async function saveCompletedCharacter(interaction, draft) {
@@ -198,7 +208,96 @@ export async function reroll(interaction, requestedStage, updateMessage = false)
   );
   return replyWithResult({
     embeds: [embed],
-    components: spinResultComponents(userId, stage, rerollsRemaining),
+    components: spinResultComponents(
+      userId,
+      stage,
+      rerollsRemaining,
+      nextIndex < updatedStages.length,
+    ),
+  });
+}
+
+export async function spin(interaction, expectedStage, updateMessage = false) {
+  const guildId = interaction.guildId;
+  const userId = interaction.user.id;
+  const replyWithResult = (payload) =>
+    updateMessage ? interaction.update(payload) : interaction.reply(payload);
+
+  const draftResult = await pool.query(
+    `SELECT stage, stage_index, draft_data FROM oc_drafts
+     WHERE guild_id = $1 AND user_id = $2`,
+    [guildId, userId],
+  );
+  if (!draftResult.rows.length) {
+    return interaction.reply({ content: "Start first with `/oc start`.", ephemeral: true });
+  }
+
+  const draft = draftResult.rows[0];
+  const stages = getStages(draft.draft_data);
+  if (expectedStage && (
+    draft.stage_index === 0 || stages[draft.stage_index - 1] !== expectedStage
+  )) {
+    return interaction.reply({
+      content: "That Next Category button is outdated. Use the button on your latest spin result.",
+      ephemeral: true,
+    });
+  }
+  if (draft.stage_index >= stages.length) {
+    return interaction.reply({
+      content: "All categories are complete. Use `/oc reroll` for your last category or `/oc finish` to save your character.",
+      ephemeral: true,
+    });
+  }
+
+  const stage = stages[draft.stage_index];
+  if (stage === "family" && !familyIsUnlocked(draft.draft_data.class)) {
+    await pool.query(
+      "DELETE FROM oc_drafts WHERE guild_id = $1 AND user_id = $2",
+      [guildId, userId],
+    );
+    return interaction.reply({
+      embeds: [
+        new EmbedBuilder()
+          .setColor(theme.gold)
+          .setTitle("Family Spin Locked")
+          .setDescription("A Royal Class result is required to reveal a family bloodline."),
+      ],
+      ephemeral: true,
+    });
+  }
+
+  const stageResult = createStage(stage, draft.draft_data);
+  const rollCounts = getRollCounts(draft.draft_data);
+  const draftData = {
+    ...stageResult,
+    [rollCountsKey]: {
+      ...rollCounts,
+      [stage]: (rollCounts[stage] || 0) + 1,
+    },
+  };
+  const nextStages = getStages(draftData);
+  const nextIndex = nextStages.indexOf(stage) + 1;
+  await pool.query(
+    `UPDATE oc_drafts SET stage = $3, stage_index = $4, draft_data = $5,
+     updated_at = NOW() WHERE guild_id = $1 AND user_id = $2`,
+    [guildId, userId, nextStages[nextIndex] || stage, nextIndex, JSON.stringify(draftData)],
+  );
+  const rerollsRemaining = maxRerolls - (rollCounts[stage] || 0);
+  const hasNextStage = nextIndex < nextStages.length;
+  const nextStep = hasNextStage
+    ? `Use the Reroll button for another ${stageLabels[stage]} result or Next Category to reveal ${stageLabels[nextStages[nextIndex]]}.`
+    : `Use the Reroll button for another ${stageLabels[stage]} result or \`/oc finish\` to save your character.`;
+  const embed = spinResultEmbed(
+    stage,
+    stageResult,
+    nextIndex,
+    nextStages.length,
+    rerollsRemaining,
+    nextStep,
+  );
+  return replyWithResult({
+    embeds: [embed],
+    components: spinResultComponents(userId, stage, rerollsRemaining, hasNextStage),
   });
 }
 
@@ -216,12 +315,44 @@ export const data = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub.setName("collection").setDescription("View your OC collection"))
   .addSubcommand((sub) =>
-    sub.setName("profile").setDescription("View OC spin status"));
+    sub.setName("profile").setDescription("View OC spin status"))
+  .addSubcommand((sub) =>
+    sub.setName("reset").setDescription("Admin: reset another member's active OC spin")
+      .addUserOption((option) =>
+        option.setName("user").setDescription("Member whose active spin to reset").setRequired(true)));
 
 export async function execute(interaction) {
   const guildId = interaction.guildId;
   const userId = interaction.user.id;
   const subcommand = interaction.options.getSubcommand();
+
+  if (subcommand === "reset") {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+      return interaction.reply({
+        content: "Only server administrators can reset another member's OC spin.",
+        ephemeral: true,
+      });
+    }
+
+    const target = interaction.options.getUser("user");
+    const result = await pool.query(
+      `UPDATE oc_drafts
+       SET stage = 'race', stage_index = 0, draft_data = '{}'::jsonb, updated_at = NOW()
+       WHERE guild_id = $1 AND user_id = $2
+       RETURNING user_id`,
+      [guildId, target.id],
+    );
+    if (!result.rows.length) {
+      return interaction.reply({
+        content: `${target.username} does not have an active OC spin to reset.`,
+        ephemeral: true,
+      });
+    }
+    return interaction.reply({
+      content: `Reset ${target}'s active OC spin to Race. Saved characters and daily creation count are unchanged.`,
+      ephemeral: true,
+    });
+  }
 
   if (subcommand === "profile") {
     const result = await pool.query(
@@ -322,7 +453,7 @@ export async function execute(interaction) {
         name: "Spin sequence",
         value: "Race → Class → Family* → Kingdom → Grimoire → Combat Rank\n*Family is exclusive to Royal class.",
       })
-      .setFooter({ text: "Use /oc spin to reveal your Race. Each category gets 3 rerolls." });
+      .setFooter({ text: "Use /oc spin to reveal Race, then Next Category to continue. Each category gets 3 rerolls." });
     return interaction.reply({
       embeds: [startEmbed],
     });
@@ -353,75 +484,5 @@ export async function execute(interaction) {
     return reroll(interaction);
   }
 
-  const draftResult = await pool.query(
-    `SELECT stage, stage_index, draft_data FROM oc_drafts
-     WHERE guild_id = $1 AND user_id = $2`,
-    [guildId, userId],
-  );
-  if (!draftResult.rows.length) {
-    return interaction.reply({ content: "Start first with `/oc start`.", ephemeral: true });
-  }
-
-  const draft = draftResult.rows[0];
-  const stages = getStages(draft.draft_data);
-  if (draft.stage_index >= stages.length) {
-    return interaction.reply({
-      content: "All categories are complete. Use `/oc reroll` for your last category or `/oc finish` to save your character.",
-      ephemeral: true,
-    });
-  }
-
-  const stage = stages[draft.stage_index];
-  if (stage === "family" && !familyIsUnlocked(draft.draft_data.class)) {
-    await pool.query(
-      "DELETE FROM oc_drafts WHERE guild_id = $1 AND user_id = $2",
-      [guildId, userId],
-    );
-    return interaction.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(theme.gold)
-          .setTitle("Family Spin Locked")
-          .setDescription("A Royal Class result is required to reveal a family bloodline."),
-      ],
-      ephemeral: true,
-    });
-  }
-
-  const stageResult = createStage(stage, draft.draft_data);
-  const rollCounts = getRollCounts(draft.draft_data);
-  const draftData = {
-    ...stageResult,
-    [rollCountsKey]: {
-      ...rollCounts,
-      [stage]: (rollCounts[stage] || 0) + 1,
-    },
-  };
-  const nextStages = getStages(draftData);
-  const nextIndex = nextStages.indexOf(stage) + 1;
-  await pool.query(
-    `UPDATE oc_drafts SET stage = $3, stage_index = $4, draft_data = $5,
-     updated_at = NOW() WHERE guild_id = $1 AND user_id = $2`,
-    [guildId, userId, nextStages[nextIndex] || stage, nextIndex, JSON.stringify(draftData)],
-  );
-  const rerollsRemaining = maxRerolls - (rollCounts[stage] || 0);
-  const nextStep = nextIndex < nextStages.length
-    ? `Use the Reroll button for another ${stageLabels[stage]} result or \`/oc spin\` to reveal ${stageLabels[nextStages[nextIndex]]}.`
-    : `Use the Reroll button for another ${stageLabels[stage]} result or \`/oc finish\` to save your character.`;
-  const embed = spinResultEmbed(
-    stage,
-    stageResult,
-    nextIndex,
-    nextStages.length,
-    rerollsRemaining,
-    nextStep,
-  );
-  return interaction.reply({
-    embeds: [embed],
-    components: spinResultComponents(
-      userId,
-      stage,
-      rerollsRemaining,
-    ),
-  });
+  return spin(interaction);
 }
