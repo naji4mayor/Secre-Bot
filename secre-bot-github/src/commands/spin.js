@@ -43,7 +43,8 @@ export async function execute(interaction) {
   const raceEmbed = new EmbedBuilder()
     .setColor(colors.green)
     .setTitle("🍀 Race Spin")
-    .setDescription(outcomeLines(options.race));
+    .setDescription(outcomeLines(options.race))
+    .setFooter({ text: "Elf characters skip Class Spin and are assigned Commoner." });
 
   const classEmbed = new EmbedBuilder()
     .setColor(colors.gold)
@@ -64,7 +65,7 @@ export async function execute(interaction) {
         `**${percentage(family.chance)}** — ${family.name}\n${family.benefit}`,
       ).join("\n\n"),
     )
-    .setFooter({ text: "Royal class only · Families have equal odds; no rarity tier is assigned." });
+    .setFooter({ text: "Royal only · Families have equal odds; guarantees Clover Kingdom." });
 
   const grimoireEmbed = new EmbedBuilder()
     .setColor(colors.rarity.Rare)

@@ -59,6 +59,12 @@ function spinResultEmbed(stage, result, completed, total, rerollsRemaining, next
       ...(result.familyBenefit
         ? [{ name: "Inherited gift", value: result.familyBenefit, inline: true }]
         : []),
+      ...(stage === "race" && result.race === "Elf"
+        ? [{ name: "Class", value: "Commoner (Elf characters skip Class Spin)", inline: true }]
+        : []),
+      ...(stage === "family"
+        ? [{ name: "Kingdom", value: "Clover Kingdom (guaranteed)", inline: true }]
+        : []),
       { name: "Journey progress", value: spinProgress(completed, total) },
       { name: "Rerolls remaining", value: `${rerollsRemaining} of ${maxRerolls}` },
       { name: "Next step", value: nextStep },
