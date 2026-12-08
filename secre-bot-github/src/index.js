@@ -125,7 +125,10 @@ client.on(Events.MessageCreate, async (message) => {
     await message.reply(`Congratulations ${message.author}! You reached **Level ${result.level}**.`);
   }
 
-  const secreResponse = getSecreAutoResponse(message.mentions.users.has(client.user.id));
+  const secreResponse = getSecreAutoResponse(
+    message.mentions.users.has(client.user.id),
+    message.content,
+  );
   if (secreResponse) await message.reply(secreResponse);
 });
 
