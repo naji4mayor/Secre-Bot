@@ -62,6 +62,19 @@ test("Race Spin rarity maps to the selected race", () => {
   assert.equal(race.race, allowed[race.raceRarity]);
 });
 
+test("Elf race skips Class Spin and assigns Commoner", () => {
+  const originalRandom = Math.random;
+  Math.random = () => 0.96;
+  try {
+    const elf = createStage("race");
+    assert.equal(elf.race, "Elf");
+    assert.equal(elf.class, "Commoner");
+    assert.deepEqual(getStages(elf), ["race", "kingdom", "grimoire", "combat"]);
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
 test("Kingdom Spin distribution totals 100%", () => {
   const total = rarityDistribution.kingdom.reduce((sum, chance) => sum + chance, 0);
   assert.equal(total, 100);
@@ -159,6 +172,11 @@ test("Family comes before Kingdom and is only included for Royal class", () => {
   assert.deepEqual(getStages({ class: "Commoner" }), [
     "race", "class", "kingdom", "grimoire", "combat",
   ]);
+  assert.deepEqual(getStages({
+    class: "Royal",
+    family: "Solarious Family",
+    kingdom: "Clover Kingdom",
+  }), ["race", "class", "family", "grimoire", "combat"]);
 });
 
 test("Family Spin has three equally likely Royal-only outcomes", () => {
@@ -176,6 +194,8 @@ test("Family Spin has three equally likely Royal-only outcomes", () => {
   assert.ok(familyOutcomes.some((family) =>
     family.name === result.family && family.benefit === result.familyBenefit,
   ));
+  assert.equal(result.kingdom, "Clover Kingdom");
+  assert.deepEqual(getStages(result), ["race", "class", "family", "grimoire", "combat"]);
 });
 
 test("Solarious Family gives Light Grimoire an 80% chance when available", () => {

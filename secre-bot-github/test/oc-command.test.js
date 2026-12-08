@@ -247,6 +247,80 @@ test("the Next Category button advances the active spin and rejects stale button
   assert.match(staleButton.replies[0].content, /button is outdated/);
 });
 
+test("Elf race advances directly to Kingdom and assigns Commoner", async (t) => {
+  const originalQuery = pool.query;
+  const originalRandom = Math.random;
+  let draft = { stage: "race", stage_index: 0, draft_data: {} };
+  pool.query = async (query, values) => {
+    if (query.startsWith("SELECT stage, stage_index, draft_data FROM oc_drafts")) {
+      return { rows: [{ ...draft }] };
+    }
+    if (query.startsWith("UPDATE oc_drafts")) {
+      draft = {
+        stage: values[2],
+        stage_index: values[3],
+        draft_data: JSON.parse(values[4]),
+      };
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected database query: ${query}`);
+  };
+  Math.random = () => 0.96;
+  t.after(() => {
+    pool.query = originalQuery;
+    Math.random = originalRandom;
+  });
+
+  const interaction = createInteraction("spin");
+  await spin(interaction);
+
+  assert.equal(draft.draft_data.race, "Elf");
+  assert.equal(draft.draft_data.class, "Commoner");
+  assert.equal(draft.stage, "kingdom");
+  assert.equal(draft.stage_index, 1);
+  assert.match(
+    interaction.replies[0].embeds[0].toJSON().fields.find((field) => field.name === "Class").value,
+    /Commoner.*skip Class Spin/,
+  );
+});
+
+test("Family Spin sets Clover and advances directly to Grimoire", async (t) => {
+  const originalQuery = pool.query;
+  let draft = {
+    stage: "family",
+    stage_index: 2,
+    draft_data: { race: "Human", class: "Royal" },
+  };
+  pool.query = async (query, values) => {
+    if (query.startsWith("SELECT stage, stage_index, draft_data FROM oc_drafts")) {
+      return { rows: [{ ...draft }] };
+    }
+    if (query.startsWith("UPDATE oc_drafts")) {
+      draft = {
+        stage: values[2],
+        stage_index: values[3],
+        draft_data: JSON.parse(values[4]),
+      };
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected database query: ${query}`);
+  };
+  t.after(() => {
+    pool.query = originalQuery;
+  });
+
+  const interaction = createInteraction("spin");
+  await spin(interaction);
+
+  assert.equal(draft.draft_data.kingdom, "Clover Kingdom");
+  assert.equal(draft.stage, "grimoire");
+  assert.equal(draft.stage_index, 3);
+  assert.match(
+    interaction.replies[0].embeds[0].toJSON().fields.find((field) => field.name === "Kingdom").value,
+    /Clover Kingdom \(guaranteed\)/,
+  );
+});
+
 test("only administrators can reset another user's active OC spin", async (t) => {
   const originalQuery = pool.query;
   let activeDraft = true;
