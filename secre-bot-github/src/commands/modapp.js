@@ -114,7 +114,7 @@ async function showPendingApplication(interaction, applicantId, update = false) 
       components: [],
     };
     if (update) return interaction.update(payload);
-    return interaction.reply({ ...payload, ephemeral: true });
+    return interaction.reply(payload);
   }
 
   const application = result.rows[0];
@@ -124,12 +124,12 @@ async function showPendingApplication(interaction, applicantId, update = false) 
     components: [reviewButtons(application.id)],
   };
   if (update) return interaction.update(payload);
-  return interaction.reply({ ...payload, ephemeral: true });
+  return interaction.reply(payload);
 }
 
 export async function execute(interaction) {
   if (!interaction.inGuild()) {
-    return interaction.reply({ content: "Use moderator applications in a server.", ephemeral: true });
+    return interaction.reply({ content: "Use moderator applications in a server." });
   }
 
   const subcommand = interaction.options.getSubcommand();
@@ -141,7 +141,6 @@ export async function execute(interaction) {
     if (existing.rowCount > 0) {
       return interaction.reply({
         content: "You already have a pending moderator application.",
-        ephemeral: true,
       });
     }
     return interaction.showModal(applicationModal());
@@ -159,14 +158,12 @@ export async function execute(interaction) {
       content: application
         ? `Your latest moderator application is **${application.status}**.`
         : "You have not submitted a moderator application yet.",
-      ephemeral: true,
     });
   }
 
   if (!isModerator(interaction)) {
     return interaction.reply({
       content: "You need the Manage Server permission to review applications.",
-      ephemeral: true,
     });
   }
   const applicant = interaction.options.getUser("applicant");
@@ -175,7 +172,7 @@ export async function execute(interaction) {
 
 export async function handleModalSubmit(interaction) {
   if (!interaction.inGuild()) {
-    return interaction.reply({ content: "Submit moderator applications in a server.", ephemeral: true });
+    return interaction.reply({ content: "Submit moderator applications in a server." });
   }
   const answers = Object.fromEntries(
     questions.map(({ id }) => [id, interaction.fields.getTextInputValue(id)]),
@@ -191,18 +188,16 @@ export async function handleModalSubmit(interaction) {
     content: result.rowCount
       ? "Your moderator application has been submitted for review."
       : "You already have a pending moderator application.",
-    ephemeral: true,
   });
 }
 
 export async function handleButton(interaction) {
   if (!interaction.inGuild()) {
-    return interaction.reply({ content: "Review applications in a server.", ephemeral: true });
+    return interaction.reply({ content: "Review applications in a server." });
   }
   if (!isModerator(interaction)) {
     return interaction.reply({
       content: "You need the Manage Server permission to review applications.",
-      ephemeral: true,
     });
   }
 
