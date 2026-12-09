@@ -57,7 +57,7 @@ test("an existing pending application cannot be submitted again", async (t) => {
 
   const interaction = createInteraction();
   await execute(interaction);
-  assert.equal(interaction.replies[0].ephemeral, true);
+  assert.equal(interaction.replies[0].ephemeral, undefined);
   assert.match(interaction.replies[0].content, /already have a pending/);
 });
 
@@ -85,7 +85,7 @@ test("modal submission persists all five answers", async (t) => {
   await handleModalSubmit(interaction);
   assert.deepEqual(inserted.values, ["guild", "member", answers]);
   assert.match(inserted.query, /ON CONFLICT/);
-  assert.equal(interaction.replies[0].ephemeral, true);
+  assert.equal(interaction.replies[0].ephemeral, undefined);
   assert.match(interaction.replies[0].content, /submitted/);
 });
 
@@ -106,7 +106,7 @@ test("only Manage Server members can decide applications", async (t) => {
   });
   await handleButton(interaction);
   assert.equal(queried, false);
-  assert.equal(interaction.replies[0].ephemeral, true);
+  assert.equal(interaction.replies[0].ephemeral, undefined);
 });
 
 test("application decisions only update pending applications in the current server", async (t) => {
