@@ -73,6 +73,21 @@ client.on(Events.ClientReady, (readyClient) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
+    if (interaction.isModalSubmit() && interaction.customId === "modapp:submit") {
+      await client.commands.get("modapp")?.handleModalSubmit(interaction);
+      return;
+    }
+
+    if (
+      interaction.isButton() &&
+      (interaction.customId.startsWith("modapp:approve:") ||
+        interaction.customId.startsWith("modapp:reject:") ||
+        interaction.customId === "modapp:next")
+    ) {
+      await client.commands.get("modapp")?.handleButton(interaction);
+      return;
+    }
+
     if (interaction.isButton() && interaction.customId.startsWith("giveaway:enter:")) {
       const messageId = interaction.customId.slice("giveaway:enter:".length);
       await enterGiveaway(interaction, messageId);
