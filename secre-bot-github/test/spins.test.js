@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   completeOc,
   createStage,
+  rarities,
   rarityDistribution,
   grimoirePool,
   familyOutcomes,
@@ -149,6 +150,25 @@ test("Grimoire Spin distribution totals 100%", () => {
   assert.deepEqual(rarityDistribution.grimoire, [40, 30, 18, 8, 3, 1]);
 });
 
+test("Noble class doubles the relative weight of Rare and higher grimoires", () => {
+  for (const kingdom of ["Clover Kingdom", "Diamond Kingdom", "Heart Kingdom", "Spade Kingdom"]) {
+    const standard = getGrimoireSelectionChances(kingdom, undefined, "Commoner");
+    const noble = getGrimoireSelectionChances(kingdom, undefined, "Noble");
+    const rareOrHigherChance = (options) =>
+      options
+        .filter((option) => rarities.indexOf(option.rarity) >= rarities.indexOf("Rare"))
+        .reduce((sum, option) => sum + option.chance, 0);
+    const standardRare = rareOrHigherChance(standard);
+    const nobleRare = rareOrHigherChance(noble);
+
+    assert.ok(nobleRare > standardRare);
+    assert.ok(Math.abs(
+      (nobleRare / (1 - nobleRare)) / (standardRare / (1 - standardRare)) - 2,
+    ) < 1e-12);
+    assert.ok(Math.abs(noble.reduce((sum, option) => sum + option.chance, 0) - 1) < 1e-12);
+  }
+});
+
 test("Every kingdom has at least one compatible grimoire", () => {
   for (const kingdom of ["Clover Kingdom", "Diamond Kingdom", "Heart Kingdom", "Spade Kingdom"]) {
     assert.ok(grimoirePool.some((grimoire) => grimoire.kingdoms.includes(kingdom)));
@@ -232,6 +252,48 @@ test("Solarious Family gives Light Grimoire an 80% chance when available", () =>
       }).grimoire,
       "Light Grimoire",
     );
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test("Noble class bonus affects grimoire spins but not other classes", () => {
+  const kingdom = "Clover Kingdom";
+  const commonerOptions = getGrimoireSelectionChances(kingdom, undefined, "Commoner");
+  const nobleOptions = getGrimoireSelectionChances(kingdom, undefined, "Noble");
+  const rarityAt = (options, selection) => {
+    let cumulativeChance = 0;
+    return options.find((option) => {
+      cumulativeChance += option.chance;
+      return selection < cumulativeChance;
+    })?.rarity;
+  };
+  let selectionPoint;
+  for (let index = 0; index < 10_000; index += 1) {
+    const selection = index / 10_000;
+    if (
+      rarities.indexOf(rarityAt(commonerOptions, selection)) < rarities.indexOf("Rare") &&
+      rarities.indexOf(rarityAt(nobleOptions, selection)) >= rarities.indexOf("Rare")
+    ) {
+      selectionPoint = selection;
+      break;
+    }
+  }
+  assert.notEqual(selectionPoint, undefined);
+
+  const originalRandom = Math.random;
+  Math.random = () => selectionPoint;
+  try {
+    const commoner = createStage("grimoire", {
+      kingdom,
+      class: "Commoner",
+    });
+    const noble = createStage("grimoire", {
+      kingdom,
+      class: "Noble",
+    });
+    assert.ok(rarities.indexOf(noble.grimoireRarity) >= rarities.indexOf("Rare"));
+    assert.ok(rarities.indexOf(commoner.grimoireRarity) < rarities.indexOf("Rare"));
   } finally {
     Math.random = originalRandom;
   }
