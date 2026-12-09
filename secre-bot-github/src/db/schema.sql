@@ -68,3 +68,21 @@ CREATE TABLE IF NOT EXISTS giveaway_entries (
   entered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (message_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS mod_applications (
+  id BIGSERIAL PRIMARY KEY,
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  answers JSONB NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'approved', 'rejected')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS mod_applications_one_pending_idx
+  ON mod_applications (guild_id, user_id) WHERE status = 'pending';
+
+CREATE INDEX IF NOT EXISTS mod_applications_pending_queue_idx
+  ON mod_applications (guild_id, created_at) WHERE status = 'pending';
