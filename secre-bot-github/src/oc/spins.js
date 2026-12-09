@@ -175,22 +175,27 @@ export function getGrimoireOptions(kingdom) {
   return grimoirePool.filter((grimoire) => grimoire.kingdoms.includes(kingdom));
 }
 
-export function getGrimoireSelectionChances(kingdom, family) {
+export function getGrimoireSelectionChances(kingdom, family, className) {
   const compatible = getGrimoireOptions(kingdom);
   if (!compatible.length) {
     throw new Error(`No grimoires are configured for ${kingdom}.`);
   }
 
+  const nobleBonus = className === "Noble";
+  const rarityWeight = (index) => {
+    const weight = rarityDistribution.grimoire[index];
+    return nobleBonus && index >= rarities.indexOf("Rare") ? weight * 2 : weight;
+  };
   const availableRarities = new Set(compatible.map((grimoire) => grimoire.rarity));
   const totalRarityWeight = rarityDistribution.grimoire.reduce(
-    (sum, weight, index) => sum + (availableRarities.has(rarities[index]) ? weight : 0),
+    (sum, _weight, index) =>
+      sum + (availableRarities.has(rarities[index]) ? rarityWeight(index) : 0),
     0,
   );
   const baseChances = compatible.map((grimoire) => {
     const rarityIndex = rarities.indexOf(grimoire.rarity);
-    const rarityWeight = rarityDistribution.grimoire[rarityIndex];
     const sameRarityCount = compatible.filter((option) => option.rarity === grimoire.rarity).length;
-    return rarityWeight / totalRarityWeight / sameRarityCount;
+    return rarityWeight(rarityIndex) / totalRarityWeight / sameRarityCount;
   });
 
   const lightIndex = compatible.findIndex((grimoire) =>
@@ -259,7 +264,7 @@ export function createStage(category, data = {}) {
       throw new Error("Kingdom Spin must be completed before Grimoire Spin.");
     }
 
-    const options = getGrimoireSelectionChances(data.kingdom, data.family);
+    const options = getGrimoireSelectionChances(data.kingdom, data.family, data.class);
     let selection = Math.random();
     let cumulativeChance = 0;
     const selected = options.find((option) => {
