@@ -35,6 +35,31 @@ const maxRerolls = 3;
 const maxRollsPerStage = maxRerolls + 1;
 const maxDailyCharacterCreations = 1;
 const rollCountsKey = "_rollCounts";
+const uniqueGrimoire = "5 Leaf Grimoire";
+
+async function createAvailableStage(stage, draftData, guildId, userId) {
+  if (stage !== "grimoire") return createStage(stage, draftData);
+
+  const claimResult = await pool.query(
+    "SELECT grimoire FROM unique_grimoire_claims WHERE grimoire = $1",
+    [uniqueGrimoire],
+  );
+  const stageResult = createStage(stage, draftData, {
+    fiveLeafAvailable: claimResult.rows.length === 0,
+  });
+  if (stageResult.grimoire !== uniqueGrimoire) return stageResult;
+
+  const result = await pool.query(
+    `INSERT INTO unique_grimoire_claims (grimoire, guild_id, user_id)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (grimoire) DO NOTHING
+     RETURNING grimoire`,
+    [uniqueGrimoire, guildId, userId],
+  );
+  if (result.rows.length) return stageResult;
+
+  return createStage(stage, draftData, { fiveLeafAvailable: false });
+}
 
 function spinProgress(completed, total) {
   const bar = Array.from({ length: total }, (_, index) =>
@@ -181,7 +206,7 @@ export async function reroll(interaction, requestedStage, updateMessage = false)
     });
   }
 
-  const stageResult = createStage(stage, draft.draft_data);
+  const stageResult = await createAvailableStage(stage, draft.draft_data, guildId, userId);
   const updatedData = {
     ...stageResult,
     [rollCountsKey]: {
@@ -267,7 +292,7 @@ export async function spin(interaction, expectedStage, updateMessage = false) {
     });
   }
 
-  const stageResult = createStage(stage, draft.draft_data);
+  const stageResult = await createAvailableStage(stage, draft.draft_data, guildId, userId);
   const rollCounts = getRollCounts(draft.draft_data);
   const draftData = {
     ...stageResult,

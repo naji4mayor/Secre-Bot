@@ -73,7 +73,7 @@ export async function execute(interaction) {
     .setDescription(
       `Base rarity odds: ${rarities.map((rarity, index) =>
         `${rarity} ${percentage(options.grimoireRarityChances[index])}`,
-      ).join(" · ")}\nGrimoires are restricted by Kingdom; unavailable tiers are normalized across that Kingdom's options. Noble class doubles the weight of Rare and higher tiers.`,
+      ).join(" · ")}\nGrimoires are restricted by Kingdom; unavailable tiers are normalized across that Kingdom's options. Noble class and Elf race each double the weight of Rare and higher tiers. The 5 Leaf Grimoire is Peasant-only and can only be claimed once.`,
     );
 
   for (const rarity of rarities) {
