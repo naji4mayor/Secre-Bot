@@ -44,6 +44,13 @@ CREATE TABLE IF NOT EXISTS oc_drafts (
   PRIMARY KEY (guild_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS unique_grimoire_claims (
+  grimoire TEXT PRIMARY KEY,
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE INDEX IF NOT EXISTS oc_characters_owner_idx
   ON oc_characters (guild_id, user_id);
 
