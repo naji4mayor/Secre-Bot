@@ -130,6 +130,7 @@ export const grimoirePool = [
   { name: "Mist Grimoire", rarity: "Rare", kingdoms: ["Spade Kingdom", "Heart Kingdom"] },
   { name: "Mud Grimoire", rarity: "Rare", kingdoms: ["Clover Kingdom", "Heart Kingdom", "Diamond Kingdom"] },
   { name: "Painting Grimoire", rarity: "Mythic", kingdoms: ["Clover Kingdom"] },
+  { name: "5 Leaf Grimoire", rarity: "Mythic", kingdoms: ["Clover Kingdom"], classes: ["Peasant"], hidden: true },
   { name: "Poison Grimoire", rarity: "Rare", kingdoms: ["Clover Kingdom", "Spade Kingdom", "Diamond Kingdom"] },
   { name: "Plant Grimoire", rarity: "Rare", kingdoms: ["Clover Kingdom", "Heart Kingdom"] },
   { name: "Sand Grimoire", rarity: "Epic", kingdoms: ["Clover Kingdom", "Diamond Kingdom"] },
@@ -175,16 +176,24 @@ export function getGrimoireOptions(kingdom) {
   return grimoirePool.filter((grimoire) => grimoire.kingdoms.includes(kingdom));
 }
 
-export function getGrimoireSelectionChances(kingdom, family, className) {
-  const compatible = getGrimoireOptions(kingdom);
+export function getGrimoireSelectionChances(
+  kingdom,
+  family,
+  className,
+  { fiveLeafAvailable = true, race } = {},
+) {
+  const compatible = getGrimoireOptions(kingdom).filter((grimoire) =>
+    (!grimoire.classes || grimoire.classes.includes(className)) &&
+    (fiveLeafAvailable || grimoire.name !== "5 Leaf Grimoire"),
+  );
   if (!compatible.length) {
     throw new Error(`No grimoires are configured for ${kingdom}.`);
   }
 
-  const nobleBonus = className === "Noble";
+  const higherRarityBonus = className === "Noble" || race === "Elf";
   const rarityWeight = (index) => {
     const weight = rarityDistribution.grimoire[index];
-    return nobleBonus && index >= rarities.indexOf("Rare") ? weight * 2 : weight;
+    return higherRarityBonus && index >= rarities.indexOf("Rare") ? weight * 2 : weight;
   };
   const availableRarities = new Set(compatible.map((grimoire) => grimoire.rarity));
   const totalRarityWeight = rarityDistribution.grimoire.reduce(
@@ -240,7 +249,7 @@ export function getSpinOptionSummary() {
   };
 }
 
-export function createStage(category, data = {}) {
+export function createStage(category, data = {}, options = {}) {
   if (!tables[category]) throw new Error(`Unknown spin category: ${category}`);
 
   if (category === "family") {
@@ -264,13 +273,18 @@ export function createStage(category, data = {}) {
       throw new Error("Kingdom Spin must be completed before Grimoire Spin.");
     }
 
-    const options = getGrimoireSelectionChances(data.kingdom, data.family, data.class);
+    const grimoireOptions = getGrimoireSelectionChances(
+      data.kingdom,
+      data.family,
+      data.class,
+      { ...options, race: data.race },
+    );
     let selection = Math.random();
     let cumulativeChance = 0;
-    const selected = options.find((option) => {
+    const selected = grimoireOptions.find((option) => {
       cumulativeChance += option.chance;
       return selection < cumulativeChance;
-    }) || options[options.length - 1];
+    }) || grimoireOptions[grimoireOptions.length - 1];
     const rarityIndex = rarities.indexOf(selected.rarity);
 
     return {
