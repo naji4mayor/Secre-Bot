@@ -12,12 +12,13 @@ import {
   startCharacter,
 } from "../src/commands/oc.js";
 import { pool } from "../src/db/client.js";
+import { getGrimoireSelectionChances } from "../src/oc/spins.js";
 
-function createInteraction(subcommand) {
+function createInteraction(subcommand, userId = "user") {
   const replies = [];
   return {
     guildId: "guild",
-    user: { id: "user" },
+    user: { id: userId },
     options: { getSubcommand: () => subcommand },
     replies,
     updates: [],
@@ -319,6 +320,67 @@ test("Family Spin sets Clover and advances directly to Grimoire", async (t) => {
     interaction.replies[0].embeds[0].toJSON().fields.find((field) => field.name === "Kingdom").value,
     /Clover Kingdom \(guaranteed\)/,
   );
+});
+
+test("the 5 Leaf Grimoire can only be claimed once", async (t) => {
+  const originalQuery = pool.query;
+  const originalRandom = Math.random;
+  const draftData = {
+    race: "Human",
+    class: "Peasant",
+    kingdom: "Clover Kingdom",
+    _rollCounts: { race: 1, class: 1, kingdom: 1 },
+  };
+  const drafts = new Map([
+    ["first-user", { stage: "grimoire", stage_index: 3, draft_data: draftData }],
+    ["second-user", { stage: "grimoire", stage_index: 3, draft_data: draftData }],
+  ]);
+  const fiveLeafOptions = getGrimoireSelectionChances(
+    "Clover Kingdom",
+    undefined,
+    "Peasant",
+  );
+  const fiveLeafIndex = fiveLeafOptions.findIndex((option) => option.name === "5 Leaf Grimoire");
+  const fiveLeafStart = fiveLeafOptions
+    .slice(0, fiveLeafIndex)
+    .reduce((sum, option) => sum + option.chance, 0);
+  Math.random = () => fiveLeafStart + fiveLeafOptions[fiveLeafIndex].chance / 2;
+  let claimed = false;
+  pool.query = async (query, values) => {
+    if (query.startsWith("SELECT stage, stage_index, draft_data FROM oc_drafts")) {
+      return { rows: [{ ...drafts.get(values[1]) }] };
+    }
+    if (query.startsWith("SELECT grimoire FROM unique_grimoire_claims")) {
+      return { rows: claimed ? [{ grimoire: "5 Leaf Grimoire" }] : [] };
+    }
+    if (query.startsWith("INSERT INTO unique_grimoire_claims")) {
+      if (claimed) return { rows: [] };
+      claimed = true;
+      return { rows: [{ grimoire: "5 Leaf Grimoire" }] };
+    }
+    if (query.startsWith("UPDATE oc_drafts")) {
+      drafts.set(values[1], {
+        stage: values[2],
+        stage_index: values[3],
+        draft_data: JSON.parse(values[4]),
+      });
+      return { rows: [] };
+    }
+    throw new Error(`Unexpected database query: ${query}`);
+  };
+  t.after(() => {
+    pool.query = originalQuery;
+    Math.random = originalRandom;
+  });
+
+  const firstSpin = createInteraction("spin", "first-user");
+  await spin(firstSpin);
+  assert.match(firstSpin.replies[0].embeds[0].toJSON().description, /5 Leaf Grimoire/);
+
+  const secondSpin = createInteraction("spin", "second-user");
+  await spin(secondSpin);
+  assert.doesNotMatch(secondSpin.replies[0].embeds[0].toJSON().description, /5 Leaf Grimoire/);
+  assert.equal(claimed, true);
 });
 
 test("only administrators can reset another user's active OC spin", async (t) => {

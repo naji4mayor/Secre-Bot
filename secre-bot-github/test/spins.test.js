@@ -136,6 +136,7 @@ test("Spin option summary includes all categories and rarity information", () =>
   assert.equal(options.class.length, 4);
   assert.equal(options.family.length, 3);
   assert.equal(options.grimoires.length, grimoirePool.length);
+  assert.ok(options.grimoires.some((grimoire) => grimoire.name === "5 Leaf Grimoire"));
   assert.deepEqual(options.combat.map((outcome) => outcome.name), [
     "Junior Magic",
     "Intermediate Magic",
@@ -166,6 +167,65 @@ test("Noble class doubles the relative weight of Rare and higher grimoires", () 
       (nobleRare / (1 - nobleRare)) / (standardRare / (1 - standardRare)) - 2,
     ) < 1e-12);
     assert.ok(Math.abs(noble.reduce((sum, option) => sum + option.chance, 0) - 1) < 1e-12);
+  }
+});
+
+test("Elf race doubles the relative weight of Rare and higher grimoires", () => {
+  for (const kingdom of ["Clover Kingdom", "Diamond Kingdom", "Heart Kingdom", "Spade Kingdom"]) {
+    const standard = getGrimoireSelectionChances(kingdom, undefined, "Commoner");
+    const elf = getGrimoireSelectionChances(kingdom, undefined, "Commoner", { race: "Elf" });
+    const rareOrHigherChance = (options) =>
+      options
+        .filter((option) => rarities.indexOf(option.rarity) >= rarities.indexOf("Rare"))
+        .reduce((sum, option) => sum + option.chance, 0);
+    const standardRare = rareOrHigherChance(standard);
+    const elfRare = rareOrHigherChance(elf);
+
+    assert.ok(elfRare > standardRare);
+    assert.ok(Math.abs(
+      (elfRare / (1 - elfRare)) / (standardRare / (1 - standardRare)) - 2,
+    ) < 1e-12);
+  }
+
+  const kingdom = "Clover Kingdom";
+  const commonerOptions = getGrimoireSelectionChances(kingdom, undefined, "Commoner");
+  const elfOptions = getGrimoireSelectionChances(
+    kingdom,
+    undefined,
+    "Commoner",
+    { race: "Elf" },
+  );
+  const rarityAt = (options, selection) => {
+    let cumulativeChance = 0;
+    return options.find((option) => {
+      cumulativeChance += option.chance;
+      return selection < cumulativeChance;
+    })?.rarity;
+  };
+  let selectionPoint;
+  for (let index = 0; index < 10_000; index += 1) {
+    const selection = index / 10_000;
+    if (
+      rarities.indexOf(rarityAt(commonerOptions, selection)) < rarities.indexOf("Rare") &&
+      rarities.indexOf(rarityAt(elfOptions, selection)) >= rarities.indexOf("Rare")
+    ) {
+      selectionPoint = selection;
+      break;
+    }
+  }
+  assert.notEqual(selectionPoint, undefined);
+
+  const originalRandom = Math.random;
+  Math.random = () => selectionPoint;
+  try {
+    const elfSpin = createStage("grimoire", {
+      kingdom,
+      class: "Commoner",
+      race: "Elf",
+    });
+    assert.ok(rarities.indexOf(elfSpin.grimoireRarity) >= rarities.indexOf("Rare"));
+  } finally {
+    Math.random = originalRandom;
   }
 });
 
@@ -310,4 +370,24 @@ test("Grimoire spins only return options available in the selected kingdom", () 
       ));
     }
   }
+});
+
+test("5 Leaf Grimoire is listed and only available to Peasants", () => {
+  const fiveLeaf = grimoirePool.find((grimoire) => grimoire.name === "5 Leaf Grimoire");
+  assert.deepEqual(fiveLeaf.classes, ["Peasant"]);
+  assert.equal(fiveLeaf.hidden, true);
+
+  for (const className of ["Commoner", "Noble", "Royal", undefined]) {
+    const options = getGrimoireSelectionChances("Clover Kingdom", undefined, className);
+    assert.ok(!options.some((grimoire) => grimoire.name === "5 Leaf Grimoire"));
+  }
+
+  const peasantOptions = getGrimoireSelectionChances("Clover Kingdom", undefined, "Peasant");
+  assert.ok(peasantOptions.some((grimoire) => grimoire.name === "5 Leaf Grimoire"));
+  assert.ok(!getGrimoireSelectionChances(
+    "Clover Kingdom",
+    undefined,
+    "Peasant",
+    { fiveLeafAvailable: false },
+  ).some((grimoire) => grimoire.name === "5 Leaf Grimoire"));
 });
